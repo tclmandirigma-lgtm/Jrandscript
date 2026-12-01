@@ -1,0 +1,415 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local LocalPlayer = Players.LocalPlayer
+local SAVE_FILE = "PermLoopData.json"
+
+local permNames = {}
+local permMap = {}
+local loopMap = {}
+local killCount = {}
+local deathDebounces = {}
+
+-- Load saved perm targets
+if typeof(isfile) == "function" and isfile(SAVE_FILE) then
+	local ok, decoded = pcall(function()
+		return HttpService:JSONDecode(readfile(SAVE_FILE))
+	end)
+	if ok and type(decoded) == "table" then
+		for _, name in ipairs(decoded) do
+			if type(name) == "string" and not permMap[name] then
+				permMap[name] = true
+				table.insert(permNames, name)
+			end
+		end
+	end
+end
+
+local function savePermTargets()
+	if typeof(writefile) == "function" then
+		pcall(function()
+			writefile(SAVE_FILE, HttpService:JSONEncode(permNames))
+		end)
+	end
+end
+
+local function addKills(plr)
+	if not plr then return end
+	local key = plr.Name
+	if deathDebounces[key] then return end
+	deathDebounces[key] = true
+
+	killCount[key] = (killCount[key] or 0) + 1
+
+	task.delay(1, function()
+		deathDebounces[key] = nil
+	end)
+end
+
+-- GUI Setup
+local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+if playerGui:FindFirstChild("NEcombat") then
+	playerGui.NEcombat:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "NEcombat"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size = UDim2.new(0, 56, 0, 24)
+toggleBtn.Position = UDim2.new(0, 10, 0, 50)
+toggleBtn.Text = "NEcombat"
+toggleBtn.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+toggleBtn.BorderSizePixel = 2
+toggleBtn.BorderColor3 = Color3.fromRGB(255, 0, 0)
+toggleBtn.TextColor3 = Color3.fromRGB(255, 0, 0)
+toggleBtn.Font = Enum.Font.SourceSansBold
+toggleBtn.TextScaled = true
+toggleBtn.Draggable = true
+toggleBtn.Active = true
+toggleBtn.Parent = screenGui
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, 180, 0, 226)
+mainFrame.Position = UDim2.new(0, 72, 0.4, -113)
+mainFrame.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
+mainFrame.BorderSizePixel = 2
+mainFrame.BorderColor3 = Color3.fromRGB(255, 0, 0)
+mainFrame.Visible = false
+mainFrame.Active = true
+mainFrame.Parent = screenGui
+
+local mainLayout = Instance.new("UIListLayout")
+mainLayout.FillDirection = Enum.FillDirection.Vertical
+mainLayout.Padding = UDim.new(0, 3)
+mainLayout.Parent = mainFrame
+
+toggleBtn.MouseButton1Click:Connect(function()
+	mainFrame.Visible = not mainFrame.Visible
+end)
+
+-- Auto Hit Toggle
+local autoHitEnabled = false
+local ahBtn = Instance.new("TextButton")
+ahBtn.Size = UDim2.new(1, -6, 0, 24)
+ahBtn.Text = "AHSword: Off"
+ahBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+ahBtn.TextColor3 = Color3.fromRGB(255, 0, 0)
+ahBtn.Font = Enum.Font.Fantasy
+ahBtn.TextScaled = true
+ahBtn.Parent = mainFrame
+
+ahBtn.MouseButton1Click:Connect(function()
+	autoHitEnabled = not autoHitEnabled
+	ahBtn.Text = autoHitEnabled and "AHSword: On" or "AHSword: Off"
+	ahBtn.TextColor3 = autoHitEnabled and Color3.fromRGB(0, 255, 0) or Color3.fromRGB(255, 0, 0)
+end)
+
+-- Clone Amount Input
+local cloneAmount = 50
+local cloneBox = Instance.new("TextBox")
+cloneBox.Size = UDim2.new(1, -6, 0, 24)
+cloneBox.PlaceholderText = "Clone (1-100)"
+cloneBox.Text = tostring(cloneAmount)
+cloneBox.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+cloneBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+cloneBox.Font = Enum.Font.Fantasy
+cloneBox.TextScaled = true
+cloneBox.Parent = mainFrame
+
+cloneBox.FocusLost:Connect(function()
+	local num = tonumber(cloneBox.Text)
+	if num and num >= 1 and num <= 100 then
+		cloneAmount = math.floor(num)
+		cloneBox.Text = tostring(cloneAmount)
+	else
+		cloneBox.Text = tostring(cloneAmount)
+	end
+end)
+
+local function equipAllSwords()
+	task.spawn(function()
+		local backpack = LocalPlayer:FindFirstChild("Backpack")
+		local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+		if not backpack or not char then return end
+
+		for _, item in ipairs(backpack:GetChildren()) do
+			if item:IsA("Tool") and string.find(string.lower(item.Name), "sword") then
+				item.Parent = char
+				task.wait(0.03)
+			end
+		end
+	end)
+end
+
+local equipBtn = Instance.new("TextButton")
+equipBtn.Size = UDim2.new(1, -6, 0, 24)
+equipBtn.Text = "AutoUseAllSword"
+equipBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+equipBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+equipBtn.Font = Enum.Font.Fantasy
+equipBtn.TextScaled = true
+equipBtn.Parent = mainFrame
+equipBtn.MouseButton1Click:Connect(equipAllSwords)
+
+local function spawnClones(amount)
+	task.spawn(function()
+		local remoteFolder = ReplicatedStorage:FindFirstChild("RemoteEvent")
+		local spawnEvent = remoteFolder and remoteFolder:FindFirstChild("SpawnCharacterEvent")
+		if not spawnEvent then return end
+
+		for i = 1, amount do
+			spawnEvent:FireServer("MainSpawn")
+			if i % 10 == 0 then
+				task.wait(0.05)
+			end
+		end
+	end)
+end
+
+local cloneBtn = Instance.new("TextButton")
+cloneBtn.Size = UDim2.new(1, -6, 0, 24)
+cloneBtn.Text = "Clone xCustom"
+cloneBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+cloneBtn.TextColor3 = Color3.fromRGB(0, 200, 255)
+cloneBtn.Font = Enum.Font.Fantasy
+cloneBtn.TextScaled = true
+cloneBtn.Parent = mainFrame
+cloneBtn.MouseButton1Click:Connect(function()
+	spawnClones(cloneAmount)
+end)
+
+-- Player List Frame
+local playerScroll = Instance.new("ScrollingFrame")
+playerScroll.Size = UDim2.new(1, -6, 0.38, 0)
+playerScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+playerScroll.ScrollBarThickness = 4
+playerScroll.BackgroundTransparency = 0.2
+playerScroll.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+playerScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+playerScroll.Parent = mainFrame
+
+local scrollLayout = Instance.new("UIListLayout")
+scrollLayout.FillDirection = Enum.FillDirection.Vertical
+scrollLayout.Padding = UDim.new(0, 1)
+scrollLayout.Parent = playerScroll
+
+local function refreshPlayerList()
+	for _, child in ipairs(playerScroll:GetChildren()) do
+		if child:IsA("Frame") then
+			child:Destroy()
+		end
+	end
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			local row = Instance.new("Frame")
+			row.Size = UDim2.new(1, -2, 0, 20)
+			row.BackgroundTransparency = 1
+			row.Parent = playerScroll
+
+			local nameLabel = Instance.new("TextLabel")
+			nameLabel.Size = UDim2.new(0.32, 0, 1, 0)
+			nameLabel.BackgroundTransparency = 1
+			nameLabel.Text = plr.Name
+			nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+			nameLabel.Font = Enum.Font.SourceSansBold
+			nameLabel.TextScaled = true
+			nameLabel.Parent = row
+
+			local killsLabel = Instance.new("TextLabel")
+			killsLabel.Size = UDim2.new(0.18, 0, 1, 0)
+			killsLabel.Position = UDim2.new(0.32, 0, 0, 0)
+			killsLabel.BackgroundTransparency = 1
+			killsLabel.TextColor3 = Color3.fromRGB(255, 255, 0)
+			killsLabel.Font = Enum.Font.SourceSans
+			killsLabel.TextScaled = true
+			killsLabel.Text = tostring(killCount[plr.Name] or 0)
+			killsLabel.Parent = row
+
+			local loopBtn = Instance.new("TextButton")
+			loopBtn.Size = UDim2.new(0.25, -1, 1, 0)
+			loopBtn.Position = UDim2.new(0.5, 0, 0, 0)
+			loopBtn.Text = "Loop"
+			loopBtn.TextScaled = true
+			loopBtn.Font = Enum.Font.SourceSans
+			loopBtn.TextColor3 = Color3.new(1, 1, 1)
+			loopBtn.BackgroundColor3 = loopMap[plr.Name] and Color3.fromRGB(0, 170, 0) or Color3.fromRGB(70, 70, 70)
+			loopBtn.Parent = row
+
+			loopBtn.MouseButton1Click:Connect(function()
+				loopMap[plr.Name] = not loopMap[plr.Name] or nil
+				refreshPlayerList()
+			end)
+
+			local permBtn = Instance.new("TextButton")
+			permBtn.Size = UDim2.new(0.25, -1, 1, 0)
+			permBtn.Position = UDim2.new(0.75, 0, 0, 0)
+			permBtn.Text = "Perm"
+			permBtn.TextScaled = true
+			permBtn.Font = Enum.Font.SourceSans
+			permBtn.TextColor3 = Color3.new(1, 1, 1)
+			permBtn.BackgroundColor3 = permMap[plr.Name] and Color3.fromRGB(200, 0, 200) or Color3.fromRGB(70, 70, 70)
+			permBtn.Parent = row
+
+			permBtn.MouseButton1Click:Connect(function()
+				if permMap[plr.Name] then
+					permMap[plr.Name] = nil
+					local idx = table.find(permNames, plr.Name)
+					if idx then
+						table.remove(permNames, idx)
+					end
+				else
+					permMap[plr.Name] = true
+					if not table.find(permNames, plr.Name) then
+						table.insert(permNames, plr.Name)
+					end
+				end
+				savePermTargets()
+				refreshPlayerList()
+			end)
+		end
+	end
+end
+
+-- Track deaths for targeted players
+local function watchPlayer(plr)
+	if plr == LocalPlayer then return end
+
+	local function bindCharacter(char)
+		local hum = char:WaitForChild("Humanoid", 5)
+		if not hum then return end
+
+		hum.Died:Connect(function()
+			if loopMap[plr.Name] or permMap[plr.Name] then
+				addKills(plr)
+				refreshPlayerList()
+			end
+		end)
+
+		task.delay(0.5, function()
+			if char.Parent then
+				for _, part in ipairs(char:GetDescendants()) do
+					if part:IsA("BasePart") then
+						part.CanCollide = false
+					end
+				end
+			end
+		end)
+	end
+
+	plr.CharacterAdded:Connect(bindCharacter)
+	if plr.Character then
+		bindCharacter(plr.Character)
+	end
+end
+
+for _, plr in ipairs(Players:GetPlayers()) do
+	watchPlayer(plr)
+end
+
+Players.PlayerAdded:Connect(function(plr)
+	watchPlayer(plr)
+	refreshPlayerList()
+end)
+
+Players.PlayerRemoving:Connect(function(plr)
+	loopMap[plr.Name] = nil
+	deathDebounces[plr.Name] = nil
+	refreshPlayerList()
+end)
+
+refreshPlayerList()
+
+-- Strip forcefields/bubbles on a character
+local function clearShields(char)
+	for _, obj in ipairs(char:GetChildren()) do
+		if obj:IsA("ForceField") or string.find(string.lower(obj.Name), "bubble") then
+			obj:Destroy()
+		end
+	end
+end
+
+-- Main loop
+local lastHitTime = 0
+
+RunService.Heartbeat:Connect(function()
+	local myChar = LocalPlayer.Character
+	if not myChar then return end
+
+	clearShields(myChar)
+
+	if autoHitEnabled and (tick() - lastHitTime >= 0.05) then
+		lastHitTime = tick()
+		for _, tool in ipairs(myChar:GetChildren()) do
+			if tool:IsA("Tool") and tool:FindFirstChild("HitEvent") then
+				tool.HitEvent:FireServer()
+			end
+		end
+	end
+
+	local hrp = myChar:FindFirstChild("HumanoidRootPart")
+	local sword = myChar:FindFirstChildWhichIsA("Tool")
+	if not hrp or not sword then return end
+
+	local anchorPart = sword:FindFirstChild("Handle") or hrp
+	local pullCFrame = anchorPart.CFrame * CFrame.Angles(math.rad(90), 0, 0)
+
+	local function pullTarget(targetName)
+		local targetPlr = Players:FindFirstChild(targetName)
+		local targetChar = targetPlr and targetPlr.Character
+		if not targetChar then return end
+
+		local targetHrp = targetChar:FindFirstChild("HumanoidRootPart")
+		local targetHum = targetChar:FindFirstChildOfClass("Humanoid")
+
+		if targetHrp and targetHum and targetHum.Health > 0 then
+			clearShields(targetChar)
+			targetHrp.AssemblyLinearVelocity = Vector3.zero
+			targetHrp.AssemblyAngularVelocity = Vector3.zero
+			targetHrp.CFrame = pullCFrame
+		end
+	end
+
+	for name in pairs(loopMap) do
+		pullTarget(name)
+	end
+
+	for name in pairs(permMap) do
+		pullTarget(name)
+	end
+end)
+
+-- Respawn handling for LocalPlayer
+local lastAutoClone = 0
+local savedCFrame = nil
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+	local hrp = char:WaitForChild("HumanoidRootPart", 5)
+	local hum = char:WaitForChild("Humanoid", 5)
+
+	task.wait(0.3)
+	equipAllSwords()
+
+	if savedCFrame and hrp then
+		task.wait(0.2)
+		hrp.CFrame = savedCFrame
+		savedCFrame = nil
+	end
+
+	if hum then
+		hum.Died:Connect(function()
+			if hrp then
+				savedCFrame = hrp.CFrame
+			end
+			if tick() - lastAutoClone >= 5 then
+				lastAutoClone = tick()
+				spawnClones(cloneAmount)
+			end
+		end)
+	end
+end)
